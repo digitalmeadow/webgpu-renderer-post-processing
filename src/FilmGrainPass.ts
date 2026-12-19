@@ -81,6 +81,14 @@ export class FilmGrainPass extends PostPass {
     });
   }
 
+  get intensity(): number {
+    return this.options.intensity;
+  }
+
+  set intensity(value: number) {
+    this.options.intensity = value;
+  }
+
   render(
     encoder: GPUCommandEncoder,
     input: GPUTextureView,

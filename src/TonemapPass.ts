@@ -4,17 +4,24 @@ import { PostPass, PostPassContext } from "@digitalmeadow/webgpu-renderer";
 /**
  * `aces`: filmic contrast, hues shift as they brighten.
  * `neutral`: Khronos PBR Neutral. Colours pass through as they are; only highlights are compressed.
+ * `agx`: Blender's default view. A long highlight roll-off, and colours pale as they brighten.
  */
-export type TonemapCurve = "aces" | "neutral";
+export type TonemapCurve = "aces" | "neutral" | "agx";
 
 export interface TonemapPassOptions {
   /** Scene exposure multiplier applied before tonemapping. Default: 1.0 */
   exposure?: number;
   /** Default: "aces" */
   curve?: TonemapCurve;
+  /** AgX only: contrast about middle grey, as Blender's looks set it (1.2 is Medium High). Default: 1.0 */
+  contrast?: number;
 }
 
-const CURVE_INDICES: Record<TonemapCurve, number> = { aces: 0, neutral: 1 };
+const CURVE_INDICES: Record<TonemapCurve, number> = {
+  aces: 0,
+  neutral: 1,
+  agx: 2,
+};
 
 export class TonemapPass extends PostPass {
   private device: GPUDevice;
@@ -35,6 +42,7 @@ export class TonemapPass extends PostPass {
     this.options = {
       exposure: options.exposure ?? 1.0,
       curve: options.curve ?? "aces",
+      contrast: options.contrast ?? 1.0,
     };
 
     const shaderModule = device.createShaderModule({
@@ -72,7 +80,7 @@ export class TonemapPass extends PostPass {
 
     this.uniformsBuffer = device.createBuffer({
       label: "Tonemap Pass Uniforms",
-      size: 16, // 4 x f32 (exposure, curve + 2 padding)
+      size: 16, // 4 x f32 (exposure, curve, contrast + padding)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -109,6 +117,14 @@ export class TonemapPass extends PostPass {
     this.options.curve = value;
   }
 
+  get contrast(): number {
+    return this.options.contrast;
+  }
+
+  set contrast(value: number) {
+    this.options.contrast = value;
+  }
+
   render(
     encoder: GPUCommandEncoder,
     input: GPUTextureView,
@@ -121,7 +137,7 @@ export class TonemapPass extends PostPass {
       new Float32Array([
         this.options.exposure,
         CURVE_INDICES[this.options.curve],
-        0,
+        this.options.contrast,
         0,
       ]),
     );
