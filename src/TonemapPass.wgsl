@@ -1,6 +1,7 @@
 struct TonemapUniforms {
     exposure: f32,
-    padding: f32,
+    // 0 ACES, 1 Khronos PBR Neutral
+    curve: f32,
     padding2: f32,
     padding3: f32,
 }
@@ -41,6 +42,30 @@ fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Khronos PBR Neutral: base colours come out as authored, and only what is brighter than
+// `start_compression` rolls off toward white.
+// Input: scene-linear HDR RGB. Output: SDR linear RGB in [0, 1].
+fn neutral_tonemap(color_in: vec3<f32>) -> vec3<f32> {
+    let start_compression = 0.8 - 0.04;
+    let desaturation = 0.15;
+
+    let darkest = min(color_in.r, min(color_in.g, color_in.b));
+    let offset = select(0.04, darkest - 6.25 * darkest * darkest, darkest < 0.08);
+    var color = color_in - offset;
+
+    let peak = max(color.r, max(color.g, color.b));
+    if (peak < start_compression) {
+        return color;
+    }
+
+    let headroom = 1.0 - start_compression;
+    let new_peak = 1.0 - headroom * headroom / (peak + headroom - start_compression);
+    color *= new_peak / peak;
+
+    let whitening = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
+    return mix(color, vec3<f32>(new_peak), whitening);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let hdr = textureSample(scene_texture, inputSampler, in.uv_coords).rgb;
@@ -48,8 +73,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Apply exposure before tonemapping
     let exposed = hdr * tonemap_uniforms.exposure;
 
-    // ACES tonemapping: HDR linear → SDR linear (no gamma encoding here)
-    let tonemapped = aces_tonemap(exposed);
-
-    return vec4<f32>(tonemapped, 1.0);
+    // HDR linear → SDR linear (no gamma encoding here)
+    if (tonemap_uniforms.curve > 0.5) {
+        return vec4<f32>(neutral_tonemap(exposed), 1.0);
+    }
+    return vec4<f32>(aces_tonemap(exposed), 1.0);
 }

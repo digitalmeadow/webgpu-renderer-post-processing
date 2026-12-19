@@ -1,10 +1,20 @@
 import shader from "./TonemapPass.wgsl?raw";
 import { PostPass, PostPassContext } from "@digitalmeadow/webgpu-renderer";
 
+/**
+ * `aces`: filmic contrast, hues shift as they brighten.
+ * `neutral`: Khronos PBR Neutral. Colours pass through as they are; only highlights are compressed.
+ */
+export type TonemapCurve = "aces" | "neutral";
+
 export interface TonemapPassOptions {
   /** Scene exposure multiplier applied before tonemapping. Default: 1.0 */
   exposure?: number;
+  /** Default: "aces" */
+  curve?: TonemapCurve;
 }
+
+const CURVE_INDICES: Record<TonemapCurve, number> = { aces: 0, neutral: 1 };
 
 export class TonemapPass extends PostPass {
   private device: GPUDevice;
@@ -24,6 +34,7 @@ export class TonemapPass extends PostPass {
 
     this.options = {
       exposure: options.exposure ?? 1.0,
+      curve: options.curve ?? "aces",
     };
 
     const shaderModule = device.createShaderModule({
@@ -61,7 +72,7 @@ export class TonemapPass extends PostPass {
 
     this.uniformsBuffer = device.createBuffer({
       label: "Tonemap Pass Uniforms",
-      size: 16, // 4 x f32 (exposure + 3 padding)
+      size: 16, // 4 x f32 (exposure, curve + 2 padding)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -90,6 +101,14 @@ export class TonemapPass extends PostPass {
     this.options.exposure = value;
   }
 
+  get curve(): TonemapCurve {
+    return this.options.curve;
+  }
+
+  set curve(value: TonemapCurve) {
+    this.options.curve = value;
+  }
+
   render(
     encoder: GPUCommandEncoder,
     input: GPUTextureView,
@@ -99,7 +118,12 @@ export class TonemapPass extends PostPass {
     this.device.queue.writeBuffer(
       this.uniformsBuffer,
       0,
-      new Float32Array([this.options.exposure, 0, 0, 0]),
+      new Float32Array([
+        this.options.exposure,
+        CURVE_INDICES[this.options.curve],
+        0,
+        0,
+      ]),
     );
 
     if (!this.bindGroup) {
@@ -130,7 +154,6 @@ export class TonemapPass extends PostPass {
     pass.setBindGroup(0, this.bindGroup!);
     pass.draw(3);
     pass.end();
-
   }
 
   resize(_width: number, _height: number): void {
